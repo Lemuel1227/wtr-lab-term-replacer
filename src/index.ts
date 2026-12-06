@@ -1,6 +1,6 @@
 // Main entry point for WTR Lab Term Replacer
 import { createUI, showUIPanel } from "./modules/ui"
-import { getTermsForSlug, loadData, loadGlobalSettings } from "./modules/storage"
+import { getGlobalTerms, getTermsForSlug, loadData, loadGlobalSettings } from "./modules/storage"
 import { waitForInitialContent } from "./modules/observer"
 import { setNovelSlug, state } from "./modules/state"
 import * as Handlers from "./modules/handlers" // Import all handlers
@@ -175,14 +175,17 @@ function registerExternalIntegrationBridge() {
 		}
 
 		try {
-			const terms = requestedSlug === state.novelSlug ? [...state.terms] : await getTermsForSlug(requestedSlug)
+			const requestedTerms =
+				requestedSlug === state.novelSlug
+					? [...state.terms]
+					: [...(await getGlobalTerms()), ...(await getTermsForSlug(requestedSlug))]
 
 			window.dispatchEvent(
 				new CustomEvent("wtr:termsResponse", {
 					detail: {
 						requestId,
 						novelSlug: requestedSlug,
-						terms,
+						terms: requestedTerms,
 						source: "wtr-term-replacer",
 						success: true,
 					},

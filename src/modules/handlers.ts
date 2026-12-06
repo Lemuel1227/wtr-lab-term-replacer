@@ -2,6 +2,7 @@
 import { state } from "./state"
 import {
 	saveTerms,
+	saveGlobalTerms,
 	saveSettings,
 	saveSearchFieldValue,
 	loadData,
@@ -1049,6 +1050,7 @@ export async function handleSaveTerm() {
 	const originalInput = document.getElementById("wtr-original")
 	const replacementInput = document.getElementById("wtr-replacement")
 	const isRegex = document.getElementById("wtr-is-regex").checked
+	const isGlobal = document.getElementById("wtr-global-term").checked
 	let original = originalInput.value.trim()
 	if (isRegex) {
 		original = normalizeOriginalRegexPattern(original)
@@ -1077,18 +1079,37 @@ export async function handleSaveTerm() {
 		caseSensitive: document.getElementById("wtr-case-sensitive").checked,
 		isRegex,
 		wholeWord: isRegex ? false : wholeWord,
+		isGlobal,
 	}
 
-	const existingIndex = state.terms.findIndex((t) => t.id === newTerm.id)
-	if (existingIndex > -1) {
+	const existingNovelIndex = state.novelTerms.findIndex((t) => t.id === newTerm.id)
+	const existingGlobalIndex = state.globalTerms.findIndex((t) => t.id === newTerm.id)
+	if (existingNovelIndex > -1 && isGlobal) {
+		state.novelTerms.splice(existingNovelIndex, 1)
+		state.globalTerms.push(newTerm)
+		await saveTerms(state.novelTerms)
+		await saveGlobalTerms(state.globalTerms)
+	} else if (existingGlobalIndex > -1 && !isGlobal) {
+		state.globalTerms.splice(existingGlobalIndex, 1)
+		state.novelTerms.push(newTerm)
+		await saveGlobalTerms(state.globalTerms)
+		await saveTerms(state.novelTerms)
+	} else if (isGlobal) {
+		if (existingGlobalIndex > -1) {
+			state.globalTerms[existingGlobalIndex] = newTerm
+		} else {
+			state.globalTerms.push(newTerm)
+		}
+		await saveGlobalTerms(state.globalTerms)
+	} else if (existingNovelIndex > -1) {
 		log(state.globalSettings, `WTR Term Replacer: Updating existing term ${newTerm.id}`)
-		state.terms[existingIndex] = newTerm
+		state.novelTerms[existingNovelIndex] = newTerm
+		await saveTerms(state.novelTerms)
 	} else {
 		log(state.globalSettings, `WTR Term Replacer: Adding new term ${newTerm.id}`)
-		state.terms.push(newTerm)
+		state.novelTerms.push(newTerm)
+		await saveTerms(state.novelTerms)
 	}
-
-	await saveTerms(state.terms)
 	log(state.globalSettings, `WTR Term Replacer: Term saved successfully, total terms: ${state.terms.length}`)
 	reprocessCurrentChapter()
 
@@ -1101,6 +1122,8 @@ export async function handleSaveTerm() {
 	document.getElementById("wtr-case-sensitive").checked = false
 	document.getElementById("wtr-is-regex").checked = false
 	document.getElementById("wtr-whole-word").checked = false
+	document.getElementById("wtr-global-term").checked = false
+	document.getElementById("wtr-term-scope-note").textContent = "This term applies to this novel only."
 	document.getElementById("wtr-save-btn").textContent = "Save Term"
 	clearDiscoveryFormState()
 
@@ -1153,13 +1176,15 @@ export async function handleDeleteSelected() {
 
 		if (confirm(`Delete ${selectedIds.length} term(s)?`)) {
 			log(state.globalSettings, "WTR Term Replacer: User confirmed deletion, proceeding...")
-			const filteredTerms = state.terms.filter((t) => !selectedIds.includes(t.id))
+			const filteredNovelTerms = state.novelTerms.filter((t) => !selectedIds.includes(t.id))
+			const filteredGlobalTerms = state.globalTerms.filter((t) => !selectedIds.includes(t.id))
 			log(
 				state.globalSettings,
-				`WTR Term Replacer: Deleting ${state.terms.length - filteredTerms.length} terms, ${filteredTerms.length} remaining`,
+				`WTR Term Replacer: Deleting ${selectedIds.length} selected terms`,
 			)
 
-			await saveTerms(filteredTerms)
+			await saveTerms(filteredNovelTerms)
+			await saveGlobalTerms(filteredGlobalTerms)
 			await loadData()
 			log(state.globalSettings, "WTR Term Replacer: Terms deleted and data reloaded")
 			reprocessCurrentChapter()
@@ -1303,10 +1328,18 @@ export async function handleExportAll() {
 
 		const termKeys = allKeys.filter((k) => k.startsWith(TERMS_STORAGE_KEY_PREFIX))
 		const settingKeys = allKeys.filter((k) => k.startsWith(SETTINGS_STORAGE_KEY_PREFIX))
-		const exportData = { formatVersion: getVersion(), settings: {}, terms: {} }
+		const exportData = {
+			formatVersion: getVersion(),
+			settings: {},
+			terms: {},
+			globalTerms: await GM_getValue("wtr_lab_terms_global", []),
+		}
 
 		for (const key of termKeys) {
 			const slug = key.replace(TERMS_STORAGE_KEY_PREFIX, "")
+			if (slug === "global") {
+				continue
+			}
 			exportData.terms[slug] = await GM_getValue(key)
 		}
 		for (const key of settingKeys) {
@@ -1348,10 +1381,18 @@ export async function handleExportCombined() {
 
 			const termKeys = allKeys.filter((k) => k.startsWith(TERMS_STORAGE_KEY_PREFIX))
 			const settingKeys = allKeys.filter((k) => k.startsWith(SETTINGS_STORAGE_KEY_PREFIX))
-			const allExportData = { formatVersion: getVersion(), settings: {}, terms: {} }
+			const allExportData = {
+				formatVersion: getVersion(),
+				settings: {},
+				terms: {},
+				globalTerms: await GM_getValue("wtr_lab_terms_global", []),
+			}
 
 			for (const key of termKeys) {
 				const slug = key.replace(TERMS_STORAGE_KEY_PREFIX, "")
+				if (slug === "global") {
+					continue
+				}
 				allExportData.terms[slug] = await GM_getValue(key)
 			}
 			for (const key of settingKeys) {
@@ -1391,6 +1432,7 @@ export async function handleFileImport(event) {
 			const content = String(e.target.result ?? "")
 			log(state.globalSettings, `WTR Term Replacer: File content loaded, length: ${content.length} characters`)
 			let importedData
+			let importedGlobalTerms = []
 			try {
 				importedData = JSON.parse(content)
 				log(state.globalSettings, "WTR Term Replacer: JSON parsed successfully")
@@ -1420,6 +1462,7 @@ export async function handleFileImport(event) {
 			} else if (isNewFormat) {
 				termsData = importedData.terms || {}
 				settingsData = importedData.settings || {}
+				importedGlobalTerms = Array.isArray(importedData.globalTerms) ? importedData.globalTerms : []
 				log(
 					state.globalSettings,
 					`WTR Term Replacer: New format detected - terms: ${Object.keys(termsData).length} slugs, settings: ${Object.keys(settingsData).length} slugs`,
@@ -1462,6 +1505,49 @@ export async function handleFileImport(event) {
 				validCount = 0
 
 			log(state.globalSettings, "WTR Term Replacer: Starting term import process...")
+
+			if (importedGlobalTerms.length > 0) {
+				const existingGlobalTerms = await GM_getValue("wtr_lab_terms_global", [])
+				const validatedGlobalTerms = importedGlobalTerms
+					.filter((term) => {
+						if (!term?.original) {
+							return false
+						}
+						term.wholeWord = term.wholeWord ?? false
+						term.isGlobal = true
+						if (term.isRegex) {
+							try {
+								new RegExp(term.original)
+								return true
+							} catch (err) {
+								invalidCount++
+								log(state.globalSettings, `WTR Term Replacer: Skipping invalid global regex term: "${term.original}" - ${err.message}`)
+								return false
+							}
+						}
+						return true
+					})
+
+				if (existingGlobalTerms.length > 0) {
+					const mergeGlobal = confirm("A global term list was found. Would you like to merge it? (OK = Merge, Cancel = Overwrite)")
+					if (mergeGlobal) {
+						const existingKeys = new Set(existingGlobalTerms.map((term) => `${term.original}|${term.caseSensitive}|${term.isRegex}`))
+						const merged = [...existingGlobalTerms]
+						for (const term of validatedGlobalTerms) {
+							const key = `${term.original}|${term.caseSensitive}|${term.isRegex}`
+							if (!existingKeys.has(key)) {
+								merged.push(term)
+								existingKeys.add(key)
+							}
+						}
+						await saveGlobalTerms(merged)
+					} else if (confirm("Are you sure you want to overwrite the global term list?")) {
+						await saveGlobalTerms(validatedGlobalTerms)
+					}
+				} else {
+					await saveGlobalTerms(validatedGlobalTerms)
+				}
+			}
 
 			for (const slug of slugs) {
 				log(state.globalSettings, `WTR Term Replacer: Processing import for slug: ${slug}`)
