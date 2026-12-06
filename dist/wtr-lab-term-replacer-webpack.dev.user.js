@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name WTR Lab Term Replacer [DEV]
-// @description Replace terms and names in WTR-Lab.com chapter text with your preferred versions. Per-novel term lists, regex support, whole-word and case-sensitive modes, import/export, duplicate detection, and live sync with WTR Lab Term Inconsistency Finder.
-// @version 5.7.5-dev.1782845176065
+// @description Replace terms and names in WTR-Lab.com chapter text with your preferred versions. Per-novel and global term lists, regex support, whole-word and case-sensitive modes, import/export, duplicate detection, and live sync with WTR Lab Term Inconsistency Finder.
+// @version 5.7.5-dev.1796532777864
 // @author MasuRii
 // @homepage https://github.com/MasuRii/wtr-lab-term-replacer-webpack#readme
 // @supportURL https://github.com/MasuRii/wtr-lab-term-replacer-webpack/issues
@@ -82,6 +82,7 @@ module.exports = {
 
 "use strict";
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   EP: () => (/* binding */ GLOBAL_TERMS_STORAGE_KEY),
 /* harmony export */   Ft: () => (/* binding */ SETTINGS_STORAGE_KEY_PREFIX),
 /* harmony export */   Qp: () => (/* binding */ CURRENT_LOCATION_KEY),
 /* harmony export */   fW: () => (/* binding */ TERMS_STORAGE_KEY_PREFIX),
@@ -92,6 +93,7 @@ module.exports = {
 // Configuration constants and selectors
 const CHAPTER_BODY_SELECTOR = ".chapter-body";
 const TERMS_STORAGE_KEY_PREFIX = "wtr_lab_terms_";
+const GLOBAL_TERMS_STORAGE_KEY = "wtr_lab_terms_global";
 const SETTINGS_STORAGE_KEY_PREFIX = "wtr_lab_settings_";
 const GLOBAL_SETTINGS_KEY = "wtr_lab_global_settings";
 const CURRENT_LOCATION_KEY = "wtr_lab_term_list_location";
@@ -2310,6 +2312,7 @@ async function handleSaveTerm() {
     const originalInput = document.getElementById("wtr-original");
     const replacementInput = document.getElementById("wtr-replacement");
     const isRegex = document.getElementById("wtr-is-regex").checked;
+    const isGlobal = document.getElementById("wtr-global-term").checked;
     let original = originalInput.value.trim();
     if (isRegex) {
         original = normalizeOriginalRegexPattern(original);
@@ -2332,17 +2335,41 @@ async function handleSaveTerm() {
         caseSensitive: document.getElementById("wtr-case-sensitive").checked,
         isRegex,
         wholeWord: isRegex ? false : wholeWord,
+        isGlobal,
     };
-    const existingIndex = state/* state */.w.terms.findIndex((t) => t.id === newTerm.id);
-    if (existingIndex > -1) {
+    const existingNovelIndex = state/* state */.w.novelTerms.findIndex((t) => t.id === newTerm.id);
+    const existingGlobalIndex = state/* state */.w.globalTerms.findIndex((t) => t.id === newTerm.id);
+    if (existingNovelIndex > -1 && isGlobal) {
+        state/* state */.w.novelTerms.splice(existingNovelIndex, 1);
+        state/* state */.w.globalTerms.push(newTerm);
+        await (0,storage.saveTerms)(state/* state */.w.novelTerms);
+        await (0,storage.saveGlobalTerms)(state/* state */.w.globalTerms);
+    }
+    else if (existingGlobalIndex > -1 && !isGlobal) {
+        state/* state */.w.globalTerms.splice(existingGlobalIndex, 1);
+        state/* state */.w.novelTerms.push(newTerm);
+        await (0,storage.saveGlobalTerms)(state/* state */.w.globalTerms);
+        await (0,storage.saveTerms)(state/* state */.w.novelTerms);
+    }
+    else if (isGlobal) {
+        if (existingGlobalIndex > -1) {
+            state/* state */.w.globalTerms[existingGlobalIndex] = newTerm;
+        }
+        else {
+            state/* state */.w.globalTerms.push(newTerm);
+        }
+        await (0,storage.saveGlobalTerms)(state/* state */.w.globalTerms);
+    }
+    else if (existingNovelIndex > -1) {
         (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Updating existing term ${newTerm.id}`);
-        state/* state */.w.terms[existingIndex] = newTerm;
+        state/* state */.w.novelTerms[existingNovelIndex] = newTerm;
+        await (0,storage.saveTerms)(state/* state */.w.novelTerms);
     }
     else {
         (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Adding new term ${newTerm.id}`);
-        state/* state */.w.terms.push(newTerm);
+        state/* state */.w.novelTerms.push(newTerm);
+        await (0,storage.saveTerms)(state/* state */.w.novelTerms);
     }
-    await (0,storage.saveTerms)(state/* state */.w.terms);
     (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Term saved successfully, total terms: ${state/* state */.w.terms.length}`);
     (0,observer/* reprocessCurrentChapter */.J)();
     // Clear form fields
@@ -2354,6 +2381,8 @@ async function handleSaveTerm() {
     document.getElementById("wtr-case-sensitive").checked = false;
     document.getElementById("wtr-is-regex").checked = false;
     document.getElementById("wtr-whole-word").checked = false;
+    document.getElementById("wtr-global-term").checked = false;
+    document.getElementById("wtr-term-scope-note").textContent = "This term applies to this novel only.";
     document.getElementById("wtr-save-btn").textContent = "Save Term";
     clearDiscoveryFormState();
     (0,ui/* renderTermList */.FP)(state/* state */.w.currentSearchValue);
@@ -2395,9 +2424,11 @@ async function handleDeleteSelected() {
         }
         if (confirm(`Delete ${selectedIds.length} term(s)?`)) {
             (0,utils/* log */.Rm)(state/* state */.w.globalSettings, "WTR Term Replacer: User confirmed deletion, proceeding...");
-            const filteredTerms = state/* state */.w.terms.filter((t) => !selectedIds.includes(t.id));
-            (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Deleting ${state/* state */.w.terms.length - filteredTerms.length} terms, ${filteredTerms.length} remaining`);
-            await (0,storage.saveTerms)(filteredTerms);
+            const filteredNovelTerms = state/* state */.w.novelTerms.filter((t) => !selectedIds.includes(t.id));
+            const filteredGlobalTerms = state/* state */.w.globalTerms.filter((t) => !selectedIds.includes(t.id));
+            (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Deleting ${selectedIds.length} selected terms`);
+            await (0,storage.saveTerms)(filteredNovelTerms);
+            await (0,storage.saveGlobalTerms)(filteredGlobalTerms);
             await (0,storage.loadData)();
             (0,utils/* log */.Rm)(state/* state */.w.globalSettings, "WTR Term Replacer: Terms deleted and data reloaded");
             (0,observer/* reprocessCurrentChapter */.J)();
@@ -2530,9 +2561,17 @@ async function handleExportAll() {
         const SETTINGS_STORAGE_KEY_PREFIX = "wtr_lab_settings_";
         const termKeys = allKeys.filter((k) => k.startsWith(TERMS_STORAGE_KEY_PREFIX));
         const settingKeys = allKeys.filter((k) => k.startsWith(SETTINGS_STORAGE_KEY_PREFIX));
-        const exportData = { formatVersion: (0,versions.getVersion)(), settings: {}, terms: {} };
+        const exportData = {
+            formatVersion: (0,versions.getVersion)(),
+            settings: {},
+            terms: {},
+            globalTerms: await GM_getValue("wtr_lab_terms_global", []),
+        };
         for (const key of termKeys) {
             const slug = key.replace(TERMS_STORAGE_KEY_PREFIX, "");
+            if (slug === "global") {
+                continue;
+            }
             exportData.terms[slug] = await GM_getValue(key);
         }
         for (const key of settingKeys) {
@@ -2569,9 +2608,17 @@ async function handleExportCombined() {
             const SETTINGS_STORAGE_KEY_PREFIX = "wtr_lab_settings_";
             const termKeys = allKeys.filter((k) => k.startsWith(TERMS_STORAGE_KEY_PREFIX));
             const settingKeys = allKeys.filter((k) => k.startsWith(SETTINGS_STORAGE_KEY_PREFIX));
-            const allExportData = { formatVersion: (0,versions.getVersion)(), settings: {}, terms: {} };
+            const allExportData = {
+                formatVersion: (0,versions.getVersion)(),
+                settings: {},
+                terms: {},
+                globalTerms: await GM_getValue("wtr_lab_terms_global", []),
+            };
             for (const key of termKeys) {
                 const slug = key.replace(TERMS_STORAGE_KEY_PREFIX, "");
+                if (slug === "global") {
+                    continue;
+                }
                 allExportData.terms[slug] = await GM_getValue(key);
             }
             for (const key of settingKeys) {
@@ -2608,6 +2655,7 @@ async function handleFileImport(event) {
             const content = String(e.target.result ?? "");
             (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: File content loaded, length: ${content.length} characters`);
             let importedData;
+            let importedGlobalTerms = [];
             try {
                 importedData = JSON.parse(content);
                 (0,utils/* log */.Rm)(state/* state */.w.globalSettings, "WTR Term Replacer: JSON parsed successfully");
@@ -2634,6 +2682,7 @@ async function handleFileImport(event) {
             else if (isNewFormat) {
                 termsData = importedData.terms || {};
                 settingsData = importedData.settings || {};
+                importedGlobalTerms = Array.isArray(importedData.globalTerms) ? importedData.globalTerms : [];
                 (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: New format detected - terms: ${Object.keys(termsData).length} slugs, settings: ${Object.keys(settingsData).length} slugs`);
             }
             else {
@@ -2659,6 +2708,50 @@ async function handleFileImport(event) {
             }
             let totalAdded = 0, totalSkipped = 0, totalConflicts = 0, invalidCount = 0, validCount = 0;
             (0,utils/* log */.Rm)(state/* state */.w.globalSettings, "WTR Term Replacer: Starting term import process...");
+            if (importedGlobalTerms.length > 0) {
+                const existingGlobalTerms = await GM_getValue("wtr_lab_terms_global", []);
+                const validatedGlobalTerms = importedGlobalTerms
+                    .filter((term) => {
+                    if (!term?.original) {
+                        return false;
+                    }
+                    term.wholeWord = term.wholeWord ?? false;
+                    term.isGlobal = true;
+                    if (term.isRegex) {
+                        try {
+                            new RegExp(term.original);
+                            return true;
+                        }
+                        catch (err) {
+                            invalidCount++;
+                            (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Skipping invalid global regex term: "${term.original}" - ${err.message}`);
+                            return false;
+                        }
+                    }
+                    return true;
+                });
+                if (existingGlobalTerms.length > 0) {
+                    const mergeGlobal = confirm("A global term list was found. Would you like to merge it? (OK = Merge, Cancel = Overwrite)");
+                    if (mergeGlobal) {
+                        const existingKeys = new Set(existingGlobalTerms.map((term) => `${term.original}|${term.caseSensitive}|${term.isRegex}`));
+                        const merged = [...existingGlobalTerms];
+                        for (const term of validatedGlobalTerms) {
+                            const key = `${term.original}|${term.caseSensitive}|${term.isRegex}`;
+                            if (!existingKeys.has(key)) {
+                                merged.push(term);
+                                existingKeys.add(key);
+                            }
+                        }
+                        await (0,storage.saveGlobalTerms)(merged);
+                    }
+                    else if (confirm("Are you sure you want to overwrite the global term list?")) {
+                        await (0,storage.saveGlobalTerms)(validatedGlobalTerms);
+                    }
+                }
+                else {
+                    await (0,storage.saveGlobalTerms)(validatedGlobalTerms);
+                }
+            }
             for (const slug of slugs) {
                 (0,utils/* log */.Rm)(state/* state */.w.globalSettings, `WTR Term Replacer: Processing import for slug: ${slug}`);
                 const existingTerms = await GM_getValue(`wtr_lab_terms_${slug}`, []);
@@ -3197,6 +3290,8 @@ function reprocessCurrentChapter() {
 const state = {
     novelSlug: null,
     terms: [],
+    novelTerms: [],
+    globalTerms: [],
     settings: { isDisabled: false },
     globalSettings: { isLoggingEnabled: false },
     importType: "novel",
@@ -3232,6 +3327,7 @@ function setNovelSlug(slug) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   getGlobalTerms: () => (/* binding */ getGlobalTerms),
 /* harmony export */   getTermKey: () => (/* binding */ getTermKey),
 /* harmony export */   getTermsForSlug: () => (/* binding */ getTermsForSlug),
 /* harmony export */   loadData: () => (/* binding */ loadData),
@@ -3240,6 +3336,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   processAndSaveSettings: () => (/* binding */ processAndSaveSettings),
 /* harmony export */   processAndSaveTerms: () => (/* binding */ processAndSaveTerms),
 /* harmony export */   saveGlobalSettings: () => (/* binding */ saveGlobalSettings),
+/* harmony export */   saveGlobalTerms: () => (/* binding */ saveGlobalTerms),
 /* harmony export */   saveSearchFieldValue: () => (/* binding */ saveSearchFieldValue),
 /* harmony export */   saveSettings: () => (/* binding */ saveSettings),
 /* harmony export */   saveTermListLocation: () => (/* binding */ saveTermListLocation),
@@ -3331,18 +3428,34 @@ async function getTermsForSlug(slug) {
     return terms.map((term) => ({
         ...term,
         wholeWord: term.wholeWord ?? false,
+        isGlobal: false,
+    }));
+}
+async function getGlobalTerms() {
+    const terms = await GM_getValue(_config__WEBPACK_IMPORTED_MODULE_1__/* .GLOBAL_TERMS_STORAGE_KEY */ .EP, []);
+    if (!Array.isArray(terms)) {
+        return [];
+    }
+    return terms.map((term) => ({
+        ...term,
+        wholeWord: term.wholeWord ?? false,
+        isGlobal: true,
     }));
 }
 async function loadData() {
     try {
         const SETTINGS_KEY = `${_config__WEBPACK_IMPORTED_MODULE_1__/* .SETTINGS_STORAGE_KEY_PREFIX */ .Ft}${_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelSlug}`;
-        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.terms = await getTermsForSlug(_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelSlug);
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelTerms = await getTermsForSlug(_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelSlug);
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalTerms = await getGlobalTerms();
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.terms = [..._state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalTerms, ..._state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelTerms];
         const savedSettings = await GM_getValue(SETTINGS_KEY, {});
         _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.settings = { isDisabled: false, ...savedSettings };
     }
     catch (e) {
         console.error("Error loading data:", e);
         _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.terms = [];
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelTerms = [];
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalTerms = [];
         _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.settings = { isDisabled: false };
     }
 }
@@ -3350,12 +3463,26 @@ async function saveTerms(termsToSave) {
     try {
         const TERMS_KEY = `${_config__WEBPACK_IMPORTED_MODULE_1__/* .TERMS_STORAGE_KEY_PREFIX */ .fW}${_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelSlug}`;
         await GM_setValue(TERMS_KEY, termsToSave);
-        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.terms = termsToSave;
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelTerms = termsToSave;
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.terms = [..._state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalTerms, ..._state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelTerms];
         (0,_utils__WEBPACK_IMPORTED_MODULE_2__/* .log */ .Rm)(_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalSettings, `WTR Term Replacer: Saved ${termsToSave.length} terms for novel ${_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelSlug}`);
     }
     catch (e) {
         console.error("Error saving terms:", e);
         (0,_utils__WEBPACK_IMPORTED_MODULE_2__/* .log */ .Rm)(_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalSettings, `WTR Term Replacer: Failed to save terms: ${e.message}`);
+        alert("Failed to save terms. Storage might be full.");
+    }
+}
+async function saveGlobalTerms(termsToSave) {
+    try {
+        await GM_setValue(_config__WEBPACK_IMPORTED_MODULE_1__/* .GLOBAL_TERMS_STORAGE_KEY */ .EP, termsToSave);
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalTerms = termsToSave.map((term) => ({ ...term, isGlobal: true }));
+        _state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.terms = [..._state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalTerms, ..._state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.novelTerms];
+        (0,_utils__WEBPACK_IMPORTED_MODULE_2__/* .log */ .Rm)(_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalSettings, `WTR Term Replacer: Saved ${termsToSave.length} global terms`);
+    }
+    catch (e) {
+        console.error("Error saving global terms:", e);
+        (0,_utils__WEBPACK_IMPORTED_MODULE_2__/* .log */ .Rm)(_state__WEBPACK_IMPORTED_MODULE_0__/* .state */ .w.globalSettings, `WTR Term Replacer: Failed to save global terms: ${e.message}`);
         alert("Failed to save terms. Storage might be full.");
     }
 }
@@ -3536,8 +3663,9 @@ const UI_HTML = `
                 <label class="wtr-switch-label"><input type="checkbox" id="wtr-case-sensitive"><span class="wtr-switch-track"><span></span></span><span>Case Sensitive</span></label>
                 <label class="wtr-switch-label"><input type="checkbox" id="wtr-is-regex"><span class="wtr-switch-track"><span></span></span><span>Use Regex</span></label>
                 <label class="wtr-switch-label"><input type="checkbox" id="wtr-whole-word" disabled><span class="wtr-switch-track"><span></span></span><span>Whole Word Only</span></label>
+                <label class="wtr-switch-label"><input type="checkbox" id="wtr-global-term"><span class="wtr-switch-track"><span></span></span><span>Apply Globally</span></label>
             </div>
-            <small class="wtr-novel-only-note">This term applies to this novel only.</small>
+            <small class="wtr-novel-only-note" id="wtr-term-scope-note">This term applies to this novel only.</small>
             <button id="wtr-save-btn" class="btn btn-primary">Save Term</button>
         </div>
         <div id="wtr-tab-io" class="wtr-replacer-tab-content">
@@ -4228,6 +4356,14 @@ function createUI() {
     uiContainer.querySelector("#wtr-refresh-suggestions-btn").addEventListener("click", _handlers__WEBPACK_IMPORTED_MODULE_1__/* .handleRefreshSuggestionsClick */ .Zw);
     uiContainer.querySelector("#wtr-replacement-suggestions").addEventListener("click", _handlers__WEBPACK_IMPORTED_MODULE_1__/* .handleReplacementSuggestionClick */ .JB);
     uiContainer.querySelector("#wtr-delete-selected-btn").addEventListener("click", _handlers__WEBPACK_IMPORTED_MODULE_1__/* .handleDeleteSelected */ .Jm);
+    uiContainer.querySelector("#wtr-global-term").addEventListener("change", (event) => {
+        const scopeNote = uiContainer.querySelector("#wtr-term-scope-note");
+        if (scopeNote) {
+            scopeNote.textContent = event.target.checked
+                ? "This term applies to all novels."
+                : "This term applies to this novel only.";
+        }
+    });
     uiContainer.querySelector("#wtr-search-bar").addEventListener("input", _handlers__WEBPACK_IMPORTED_MODULE_1__/* .handleSearch */ .RX);
     uiContainer.querySelector(".wtr-replacer-term-list").addEventListener("click", _handlers__WEBPACK_IMPORTED_MODULE_1__/* .handleListInteraction */ .VM);
     uiContainer
@@ -4535,6 +4671,12 @@ function renderTermList(filter = "") {
                 badge.textContent = "WW";
                 flags.appendChild(badge);
             }
+            if (term.isGlobal) {
+                const badge = document.createElement("small");
+                badge.textContent = "GLOBAL";
+                flags.appendChild(document.createTextNode(" "));
+                flags.appendChild(badge);
+            }
             details.appendChild(flags);
             li.appendChild(details);
             const actionWrap = document.createElement("div");
@@ -4601,6 +4743,10 @@ function showFormView(term = null) {
     document.getElementById("wtr-is-regex").checked = term ? term.isRegex : false;
     document.getElementById("wtr-whole-word").checked = term ? term.wholeWord : false;
     document.getElementById("wtr-whole-word").disabled = term ? term.isRegex : false;
+    document.getElementById("wtr-global-term").checked = term ? Boolean(term.isGlobal) : false;
+    document.getElementById("wtr-term-scope-note").textContent = term?.isGlobal
+        ? "This term applies to all novels."
+        : "This term applies to this novel only.";
     document.getElementById("wtr-save-btn").textContent = term ? "Update Term" : "Save Term";
     dispatchUiOnlyInput(document.getElementById("wtr-original"));
     dispatchUiOnlyInput(document.getElementById("wtr-replacement"));
@@ -5152,12 +5298,14 @@ function registerExternalIntegrationBridge() {
             return;
         }
         try {
-            const terms = requestedSlug === _modules_state__WEBPACK_IMPORTED_MODULE_3__/* .state */ .w.novelSlug ? [..._modules_state__WEBPACK_IMPORTED_MODULE_3__/* .state */ .w.terms] : await (0,_modules_storage__WEBPACK_IMPORTED_MODULE_1__.getTermsForSlug)(requestedSlug);
+            const requestedTerms = requestedSlug === _modules_state__WEBPACK_IMPORTED_MODULE_3__/* .state */ .w.novelSlug
+                ? [..._modules_state__WEBPACK_IMPORTED_MODULE_3__/* .state */ .w.terms]
+                : [...(await (0,_modules_storage__WEBPACK_IMPORTED_MODULE_1__.getGlobalTerms)()), ...(await (0,_modules_storage__WEBPACK_IMPORTED_MODULE_1__.getTermsForSlug)(requestedSlug))];
             window.dispatchEvent(new CustomEvent("wtr:termsResponse", {
                 detail: {
                     requestId,
                     novelSlug: requestedSlug,
-                    terms,
+                    terms: requestedTerms,
                     source: "wtr-term-replacer",
                     success: true,
                 },

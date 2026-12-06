@@ -6,7 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
-No unreleased changes.
+### Added
+- **Global terms** — mark a term to apply across all novels, manage global and novel-specific terms in one list, and include global terms in full backups.
 
 ## [5.7.5] - 2026-07-01
 

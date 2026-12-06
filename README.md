@@ -25,6 +25,7 @@ A userscript that replaces terms on WTR-Lab.com chapters so you can read with th
 - **Term replacement** — define original/replacement pairs and the script swaps them in chapter text as you read.
 - **Deletion terms** — leave Replacement Text empty to remove the matched text entirely; empty-replacement terms show as `→ (remove)` in the list.
 - **Per-novel lists** — each novel keeps its own set of terms, so settings for one book don't bleed into another.
+- **Global terms** — enable **Apply Globally** on a term to use it across every novel, with per-novel terms taking precedence on conflicts.
 - **Regex support** — use regular expressions for pattern-based replacements when plain text isn't enough.
 - **Whole-word and case-sensitive modes** — toggle these per term for precision.
 - **Import and export** — back up your term lists or share them as JSON.

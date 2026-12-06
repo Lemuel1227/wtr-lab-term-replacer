@@ -73,8 +73,9 @@ const UI_HTML = `
                 <label class="wtr-switch-label"><input type="checkbox" id="wtr-case-sensitive"><span class="wtr-switch-track"><span></span></span><span>Case Sensitive</span></label>
                 <label class="wtr-switch-label"><input type="checkbox" id="wtr-is-regex"><span class="wtr-switch-track"><span></span></span><span>Use Regex</span></label>
                 <label class="wtr-switch-label"><input type="checkbox" id="wtr-whole-word" disabled><span class="wtr-switch-track"><span></span></span><span>Whole Word Only</span></label>
+                <label class="wtr-switch-label"><input type="checkbox" id="wtr-global-term"><span class="wtr-switch-track"><span></span></span><span>Apply Globally</span></label>
             </div>
-            <small class="wtr-novel-only-note">This term applies to this novel only.</small>
+            <small class="wtr-novel-only-note" id="wtr-term-scope-note">This term applies to this novel only.</small>
             <button id="wtr-save-btn" class="btn btn-primary">Save Term</button>
         </div>
         <div id="wtr-tab-io" class="wtr-replacer-tab-content">
@@ -798,6 +799,14 @@ export function createUI() {
 	uiContainer.querySelector("#wtr-refresh-suggestions-btn").addEventListener("click", Handlers.handleRefreshSuggestionsClick)
 	uiContainer.querySelector("#wtr-replacement-suggestions").addEventListener("click", Handlers.handleReplacementSuggestionClick)
 	uiContainer.querySelector("#wtr-delete-selected-btn").addEventListener("click", Handlers.handleDeleteSelected)
+	uiContainer.querySelector("#wtr-global-term").addEventListener("change", (event) => {
+		const scopeNote = uiContainer.querySelector("#wtr-term-scope-note")
+		if (scopeNote) {
+			scopeNote.textContent = (event.target as HTMLInputElement).checked
+				? "This term applies to all novels."
+				: "This term applies to this novel only."
+		}
+	})
 	uiContainer.querySelector("#wtr-search-bar").addEventListener("input", Handlers.handleSearch)
 	uiContainer.querySelector(".wtr-replacer-term-list").addEventListener("click", Handlers.handleListInteraction)
 	uiContainer
@@ -1144,6 +1153,12 @@ export function renderTermList(filter = "") {
 				badge.textContent = "WW"
 				flags.appendChild(badge)
 			}
+			if (term.isGlobal) {
+				const badge = document.createElement("small")
+				badge.textContent = "GLOBAL"
+				flags.appendChild(document.createTextNode(" "))
+				flags.appendChild(badge)
+			}
 			details.appendChild(flags)
 			li.appendChild(details)
 
@@ -1218,6 +1233,10 @@ export function showFormView(term = null) {
 	document.getElementById("wtr-is-regex").checked = term ? term.isRegex : false
 	document.getElementById("wtr-whole-word").checked = term ? term.wholeWord : false
 	document.getElementById("wtr-whole-word").disabled = term ? term.isRegex : false
+	document.getElementById("wtr-global-term").checked = term ? Boolean(term.isGlobal) : false
+	document.getElementById("wtr-term-scope-note").textContent = term?.isGlobal
+		? "This term applies to all novels."
+		: "This term applies to this novel only."
 	document.getElementById("wtr-save-btn").textContent = term ? "Update Term" : "Save Term"
 	dispatchUiOnlyInput(document.getElementById("wtr-original"))
 	dispatchUiOnlyInput(document.getElementById("wtr-replacement"))

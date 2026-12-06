@@ -3,6 +3,8 @@
 export const state: any = {
 	novelSlug: null,
 	terms: [],
+	novelTerms: [],
+	globalTerms: [],
 	settings: { isDisabled: false },
 	globalSettings: { isLoggingEnabled: false },
 	importType: "novel",

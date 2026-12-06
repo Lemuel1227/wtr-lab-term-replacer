@@ -87,6 +87,19 @@ export async function getTermsForSlug(slug) {
 	return terms.map((term) => ({
 		...term,
 		wholeWord: term.wholeWord ?? false,
+		isGlobal: false,
+	}))
+}
+
+export async function getGlobalTerms() {
+	const terms = await GM_getValue(C.GLOBAL_TERMS_STORAGE_KEY, [])
+	if (!Array.isArray(terms)) {
+		return []
+	}
+	return terms.map((term) => ({
+		...term,
+		wholeWord: term.wholeWord ?? false,
+		isGlobal: true,
 	}))
 }
 
@@ -94,12 +107,16 @@ export async function loadData() {
 	try {
 		const SETTINGS_KEY = `${C.SETTINGS_STORAGE_KEY_PREFIX}${state.novelSlug}`
 
-		state.terms = await getTermsForSlug(state.novelSlug)
+		state.novelTerms = await getTermsForSlug(state.novelSlug)
+		state.globalTerms = await getGlobalTerms()
+		state.terms = [...state.globalTerms, ...state.novelTerms]
 		const savedSettings = await GM_getValue(SETTINGS_KEY, {})
 		state.settings = { isDisabled: false, ...savedSettings }
 	} catch (e) {
 		console.error("Error loading data:", e)
 		state.terms = []
+		state.novelTerms = []
+		state.globalTerms = []
 		state.settings = { isDisabled: false }
 	}
 }
@@ -108,11 +125,25 @@ export async function saveTerms(termsToSave) {
 	try {
 		const TERMS_KEY = `${C.TERMS_STORAGE_KEY_PREFIX}${state.novelSlug}`
 		await GM_setValue(TERMS_KEY, termsToSave)
-		state.terms = termsToSave
+		state.novelTerms = termsToSave
+		state.terms = [...state.globalTerms, ...state.novelTerms]
 		log(state.globalSettings, `WTR Term Replacer: Saved ${termsToSave.length} terms for novel ${state.novelSlug}`)
 	} catch (e) {
 		console.error("Error saving terms:", e)
 		log(state.globalSettings, `WTR Term Replacer: Failed to save terms: ${e.message}`)
+		alert("Failed to save terms. Storage might be full.")
+	}
+}
+
+export async function saveGlobalTerms(termsToSave) {
+	try {
+		await GM_setValue(C.GLOBAL_TERMS_STORAGE_KEY, termsToSave)
+		state.globalTerms = termsToSave.map((term) => ({ ...term, isGlobal: true }))
+		state.terms = [...state.globalTerms, ...state.novelTerms]
+		log(state.globalSettings, `WTR Term Replacer: Saved ${termsToSave.length} global terms`)
+	} catch (e) {
+		console.error("Error saving global terms:", e)
+		log(state.globalSettings, `WTR Term Replacer: Failed to save global terms: ${e.message}`)
 		alert("Failed to save terms. Storage might be full.")
 	}
 }
